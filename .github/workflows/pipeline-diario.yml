@@ -1,0 +1,82 @@
+name: Pipeline diário
+
+# Roda o pipeline completo nos servidores do GitHub e publica o relatório no GitHub Pages.
+on:
+  schedule:
+    - cron: "0 10 * * *"   # todo dia às 07:00 de Fortaleza
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pipeline-diario
+  cancel-in-progress: false
+
+jobs:
+  executar:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: meteo
+          POSTGRES_USER: meteo
+          POSTGRES_PASSWORD: meteo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U meteo" --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://meteo:meteo@localhost:5432/meteo
+      CHAVE_ESTACAO_3G: ${{ secrets.CHAVE_ESTACAO_3G }}
+      FTP_USUARIO: estacao
+      FTP_SENHA: ${{ secrets.FTP_SENHA }}
+      DIR_RELATORIOS: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Sobe o servidor FTP da estação 3G
+        run: |
+          nohup python -m pipeline ftp-servidor --pasta "$RUNNER_TEMP/ftp" > ftp.log 2>&1 &
+          for i in $(seq 1 20); do grep -q "starting FTP server" ftp.log && break; sleep 1; done
+
+      - name: Carrega as estações do INMET
+        run: |
+          ANO=$(date -u +%Y)
+          ANOS=""
+          for A in $((ANO - 1)) $ANO; do
+            # o arquivo do ano corrente pode ainda não existir em janeiro
+            if python -m pipeline inmet --ano "$A"; then ANOS="$ANOS $A"; fi
+          done
+          test -n "$ANOS"
+          echo "ANOS=$ANOS" >> "$GITHUB_ENV"
+          echo "ANO_BASE_3G=$((ANO - 1))" >> "$GITHUB_ENV"
+
+      - name: Estação 3G envia e o pipeline coleta, descriptografa e carrega
+        run: |
+          python -m pipeline simular-3g --ano "$ANO_BASE_3G"
+          python -m pipeline estacao-3g
+
+      - name: Gera os relatórios
+        run: python -m pipeline site --anos $ANOS
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  publicar:
+    needs: executar
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,55 @@
+x-pipeline: &pipeline
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://meteo:${POSTGRES_PASSWORD}@db:5432/meteo
+    FTP_HOST: ftp
+  volumes:
+    - dados:/app/dados
+    - ./relatorios:/app/relatorios
+  depends_on:
+    db:
+      condition: service_healthy
+    ftp:
+      condition: service_started
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: meteo
+      POSTGRES_USER: meteo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meteo -d meteo"]
+      interval: 5s
+      retries: 10
+
+  # Faz o papel do servidor da instituição parceira onde a estação 3G deposita os arquivos
+  ftp:
+    build: .
+    env_file: .env
+    command: ["ftp-servidor", "--pasta", "/app/dados/ftp"]
+    volumes:
+      - ftp:/app/dados/ftp
+
+  # Pipeline agendado: INMET + estação 3G + relatório, a cada 24 horas
+  pipeline:
+    <<: *pipeline
+    command: ["agendar", "--a-cada-horas", "24"]
+    restart: unless-stopped
+
+  # Estação 3G simulada (execução avulsa): docker compose run --rm simulador
+  simulador:
+    <<: *pipeline
+    command: ["simular-3g", "--dias", "60"]
+    profiles: ["simulacao"]
+
+volumes:
+  postgres:
+  dados:
+  ftp:
