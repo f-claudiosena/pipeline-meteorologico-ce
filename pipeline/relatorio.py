@@ -14,6 +14,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 
 FUSO = timedelta(hours=-3)  # Fortaleza: UTC-3, sem horário de verão
@@ -54,17 +55,17 @@ def _situacao(pct: float) -> str:
 def carregar(engine: Engine, ano: int) -> dict[str, pd.DataFrame]:
     inicio, fim = f"{ano}-01-01 03:00:00", f"{ano + 1}-01-01 03:00:00"  # ano local em UTC
     obs = pd.read_sql(
-        "SELECT * FROM observacoes WHERE data_hora_utc >= :i AND data_hora_utc < :f",
+        text("SELECT * FROM observacoes WHERE data_hora_utc >= :i AND data_hora_utc < :f"),
         engine, params={"i": inicio, "f": fim}, parse_dates=["data_hora_utc"])
     obs["data_hora_local"] = obs["data_hora_utc"] + FUSO
     return {
         "obs": obs,
-        "estacoes": pd.read_sql("SELECT * FROM estacoes", engine),
-        "rejeicoes": pd.read_sql(
+        "estacoes": pd.read_sql(text("SELECT * FROM estacoes"), engine),
+        "rejeicoes": pd.read_sql(text(
             "SELECT estacao, variavel, motivo, COUNT(*) AS quantidade FROM rejeicoes "
             "WHERE data_hora_utc >= :i AND data_hora_utc < :f GROUP BY estacao, variavel, motivo "
-            "ORDER BY quantidade DESC", engine, params={"i": inicio, "f": fim}),
-        "execucoes": pd.read_sql("SELECT * FROM execucoes ORDER BY id DESC LIMIT 10", engine,
+            "ORDER BY quantidade DESC"), engine, params={"i": inicio, "f": fim}),
+        "execucoes": pd.read_sql(text("SELECT * FROM execucoes ORDER BY id DESC LIMIT 10"), engine,
                                  parse_dates=["inicio", "fim"]),
     }
 
